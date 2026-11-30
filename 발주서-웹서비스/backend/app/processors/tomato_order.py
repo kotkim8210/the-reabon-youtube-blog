@@ -472,8 +472,42 @@ def jbt_apple_option(product_name: object = "", option_text: object = "") -> str
     return _jbt_apple_name_from_text(f"{product_name or ''} {option_text or ''}")
 
 
-def transform_product(option_text: str, product_type: str = "") -> str:
+# 타이벡감귤 — 2026-11-30 제이비티 발주 추가.
+# 제이비티 판매옵션 '타이벡감귤(중대과){kg}kg(2L~3L)', 3·5·10kg만 취급(등급은 중대과 하나).
+JBT_TYVEK_KGS = {"3", "5", "10"}
+_JBT_TYVEK_EXCLUDE = ("매트리스", "커버", "주스", "즙", "한라봉", "천혜향", "레드향", "황금향")
+
+
+def is_jbt_tyvek_order(product_name: object = "", option_text: object = "") -> bool:
+    """타이벡 감귤 제이비티 발주 여부. 타이벡 매트리스·커버, 감귤 주스·즙, 만감류는 제외."""
+    text = re.sub(r"\s+", "", f"{product_name or ''} {option_text or ''}")
+    return "타이벡" in text and not any(k in text for k in _JBT_TYVEK_EXCLUDE)
+
+
+def _jbt_tyvek_name_from_text(*texts: object) -> str | None:
+    """kg가 든 텍스트(옵션 먼저) → 제이비티 타이벡감귤 발주명. 3·5·10kg 외는 None."""
+    for text in texts:
+        m = re.search(r"(\d+(?:\.\d+)?)kg", re.sub(r"\s+", "", str(text or "")), re.IGNORECASE)
+        if m:
+            f = float(m.group(1))
+            kg = str(int(f)) if f.is_integer() else str(f)
+            return f"타이벡감귤(중대과){kg}kg(2L~3L)" if kg in JBT_TYVEK_KGS else None
+    return None
+
+
+def jbt_tyvek_option(product_name: object = "", option_text: object = "") -> str | None:
+    """타이벡감귤 DeliveryList → 제이비티 발주명. 취급하지 않는 kg면 None."""
+    if not is_jbt_tyvek_order(product_name, option_text):
+        return None
+    return _jbt_tyvek_name_from_text(option_text, product_name)
+
+
+def transform_product(option_text: str, product_type: str = "", product_name: str = "") -> str:
     text = normalize(option_text)
+
+    if product_type == "타이벡감귤":
+        # 판매옵션명 자체가 발주명이라 _vip 접미사를 붙이지 않는다(청사과와 같음).
+        return _jbt_tyvek_name_from_text(text, product_name) or text
 
     if product_type == "청사과":
         # 발주서 행 생성은 옵션(L열)만 넘어오므로 옵션에서 등급·kg를 읽어 발주명을 만든다.
@@ -578,6 +612,7 @@ def build_main_order_workbook(
     has_corn: bool = False,
     has_peach: bool = False,
     has_apple: bool = False,
+    has_tyvek: bool = False,
 ) -> tuple[bytes, str, dict]:
     wb = Workbook()
     ws = wb.active
@@ -643,7 +678,8 @@ def build_main_order_workbook(
         order_no = normalize(row[2].value) if len(row) > 2 else ""
 
         address = address.replace("*", "")
-        product = transform_product(option, product_type)
+        product_name_col = normalize(row[10].value) if len(row) > 10 else ""
+        product = transform_product(option, product_type, product_name_col)
         try:
             qty_int = int(qty_value) if qty_value else 1
         except (TypeError, ValueError):
@@ -663,6 +699,8 @@ def build_main_order_workbook(
             product_label = "신비복숭아"
         elif product_type == "청사과":
             product_label = "청사과"
+        elif product_type == "타이벡감귤":
+            product_label = "타이벡감귤"
         else:
             product_label = "제이비티"
 
@@ -727,9 +765,11 @@ def build_main_order_workbook(
         parts.append("신비복숭아")
     if has_apple:
         parts.append("청사과")
+    if has_tyvek:
+        parts.append("타이벡감귤")
     product_label = "_".join(parts) if parts else "발주"
     # 신비복숭아 3·4kg(제이비티) 발주가 포함되면 파일명 맨 앞에 '제이비_' 접두
-    prefix = "제이비_" if (has_peach or has_apple) else ""
+    prefix = "제이비_" if (has_peach or has_apple or has_tyvek) else ""
     filename = f"{prefix}아이티소프트_{product_label}({now.strftime('%Y%m%d')}).xlsx"
     stats = {
         "total": max(out_row - 1, 0),  # 헤더 제외 실제 발주 행 수(수량1 분할 반영)
@@ -771,6 +811,7 @@ def process_outputs(
     has_corn = False
     has_peach = False
     has_apple = False
+    has_tyvek = False
 
     for row in dl_ws.iter_rows(min_row=2):
         product_name = normalize(row[10].value) if len(row) > 10 else ""
@@ -789,6 +830,11 @@ def process_outputs(
             if jbt_apple_option(product_name, option):
                 has_apple = True
                 filtered_rows.append((row, "청사과"))
+        elif is_jbt_tyvek_order(product_name, option):
+            # 타이벡감귤 3·5·10kg — 2026-11-30 제이비티 발주 추가
+            if jbt_tyvek_option(product_name, option):
+                has_tyvek = True
+                filtered_rows.append((row, "타이벡감귤"))
         elif is_jbt_shinbi_peach(product_name, option):
             # 신비복숭아 3·4kg만 제이비티(중소과). 1·2kg은 쥬얼리프룻, 800g은 제외.
             # 백도딱딱이·거반도·대극천은 kg 무관 쥬얼리 → 여기서 걸리면 안 됨.
@@ -815,6 +861,7 @@ def process_outputs(
                 has_corn=has_corn,
                 has_peach=has_peach,
                 has_apple=has_apple,
+                has_tyvek=has_tyvek,
             )
         )
 

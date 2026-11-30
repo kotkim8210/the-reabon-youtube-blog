@@ -10,6 +10,8 @@ from app import product_registry
 from app.processors.tomato_order import (
     JBT_WATERMELON_KGS,
     JBT_WATERMELON_LABEL,
+    is_jbt_tyvek_order,
+    jbt_tyvek_option,
     transform_product,
 )
 from app.processors.tracking_match import (
@@ -78,6 +80,8 @@ def product_type_for(product_name: str) -> str:
         k in _compact for k in ("홍로", "홍사과", "가을햇사과")
     ):
         return "청사과"
+    if is_jbt_tyvek_order(product_name):  # 타이벡감귤 2026-11-30 제이비티 추가
+        return "타이벡감귤"
     if "토마토" in product_name:
         return "토마토"
     if "참외" in product_name:
@@ -114,6 +118,7 @@ _JEWELRY_JBT_FAMILY_WORDS = (
     ("감자", "potato"),
     ("토마토", "tomato"),
     ("두릅", "dureup"),
+    ("타이벡", "tyvek"),
 )
 
 
@@ -158,6 +163,8 @@ def is_jbt_tracking_target(product_name: str, option_text: str) -> bool:
     if product_type == "청사과":
         from app.processors.tomato_order import jbt_apple_option
         return bool(jbt_apple_option(product_name, option_text))
+    if product_type == "타이벡감귤":
+        return bool(jbt_tyvek_option(product_name, option_text))
     # 신비복숭아는 3·4kg만 제이비티 (1·2kg은 쥬얼리, 800g은 제외)
     if product_type == "복숭아":
         from app.processors.tomato_order import peach_kg, JBT_PEACH_KGS
@@ -716,7 +723,7 @@ def process(
         dl_address = normalize(dl_ws.cell(row=row_idx, column=30).value)  # AD
         dl_option_keys = option_key_set(
             option_text,
-            transform_product(option_text, product_type_for(product_name)),
+            transform_product(option_text, product_type_for(product_name), product_name),
         ) | corn_option_keys(product_name, option_text)
         if not dl_option_keys:
             dl_option_keys = option_key_set(product_name)
