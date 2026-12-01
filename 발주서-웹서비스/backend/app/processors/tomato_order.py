@@ -472,9 +472,17 @@ def jbt_apple_option(product_name: object = "", option_text: object = "") -> str
     return _jbt_apple_name_from_text(f"{product_name or ''} {option_text or ''}")
 
 
-# 타이벡감귤 — 2026-11-30 제이비티 발주 추가.
-# 제이비티 판매옵션 '타이벡감귤(중대과){kg}kg(2L~3L)', 3·5·10kg만 취급(등급은 중대과 하나).
-JBT_TYVEK_KGS = {"3", "5", "10"}
+# 타이벡감귤 — 2026-11-30 제이비티 발주 추가, 2026-12-01 등급 3종으로 확대(중과는 안 판다).
+# 제이비티 판매옵션명(등급별 취급 kg):
+#   꼬마과 '타이벡감귤(꼬마과){kg}kg(3S~2S)' 2·3·5·10kg
+#   로얄과 '타이벡감귤(로얄과){kg}kg(2S~S)'  2·3·5·10kg
+#   중대과 '타이벡감귤(중대과){kg}kg(2L~3L)' 3·5·10kg
+JBT_TYVEK_GRADES = {
+    "꼬마과": ("3S~2S", {"2", "3", "5", "10"}),
+    "로얄과": ("2S~S", {"2", "3", "5", "10"}),
+    "중대과": ("2L~3L", {"3", "5", "10"}),
+}
+JBT_TYVEK_KGS = JBT_TYVEK_GRADES["중대과"][1]  # 하위호환(등급 표기 없는 옛 옵션 = 중대과)
 _JBT_TYVEK_EXCLUDE = ("매트리스", "커버", "주스", "즙", "한라봉", "천혜향", "레드향", "황금향")
 
 
@@ -484,22 +492,58 @@ def is_jbt_tyvek_order(product_name: object = "", option_text: object = "") -> b
     return "타이벡" in text and not any(k in text for k in _JBT_TYVEK_EXCLUDE)
 
 
-def _jbt_tyvek_name_from_text(*texts: object) -> str | None:
-    """kg가 든 텍스트(옵션 먼저) → 제이비티 타이벡감귤 발주명. 3·5·10kg 외는 None."""
+def _jbt_tyvek_grades_in(text: object) -> list[str]:
+    """텍스트에 나온 등급 목록. '중대과'는 '중과'를 포함하지 않는다. 중과는 '중과'(판매 안 함)로 표시."""
+    t = re.sub(r"\s+", "", str(text or "")).upper()
+    found = []
+    if "꼬마" in t or "3S" in t:
+        found.append("꼬마과")
+    if "로얄" in t or "로열" in t or "2S~S" in t or "2S-S" in t:
+        found.append("로얄과")
+    if "중대" in t or "2L" in t or "3L" in t:
+        found.append("중대과")
+    if "중과" in t:
+        found.append("중과")
+    return found
+
+
+def _jbt_tyvek_grade(option_text: object = "", product_name: object = "") -> str:
+    """등급은 옵션에서 먼저 읽고, 없으면 상품명에 등급이 하나만 있을 때 그것. 둘 다 없으면 중대과."""
+    grades = _jbt_tyvek_grades_in(option_text)
+    if grades:
+        return grades[0]
+    grades = _jbt_tyvek_grades_in(product_name)
+    if len(grades) == 1:
+        return grades[0]
+    return "중대과"
+
+
+def _jbt_tyvek_kg(*texts: object) -> str | None:
     for text in texts:
         m = re.search(r"(\d+(?:\.\d+)?)kg", re.sub(r"\s+", "", str(text or "")), re.IGNORECASE)
         if m:
             f = float(m.group(1))
-            kg = str(int(f)) if f.is_integer() else str(f)
-            return f"타이벡감귤(중대과){kg}kg(2L~3L)" if kg in JBT_TYVEK_KGS else None
+            return str(int(f)) if f.is_integer() else str(f)
     return None
 
 
+def _jbt_tyvek_name(option_text: object = "", product_name: object = "") -> str | None:
+    """옵션·상품명 → 제이비티 타이벡감귤 발주명. 중과·취급하지 않는 kg는 None."""
+    grade = _jbt_tyvek_grade(option_text, product_name)
+    if grade not in JBT_TYVEK_GRADES:
+        return None
+    size, kgs = JBT_TYVEK_GRADES[grade]
+    kg = _jbt_tyvek_kg(option_text, product_name)
+    if kg not in kgs:
+        return None
+    return f"타이벡감귤({grade}){kg}kg({size})"
+
+
 def jbt_tyvek_option(product_name: object = "", option_text: object = "") -> str | None:
-    """타이벡감귤 DeliveryList → 제이비티 발주명. 취급하지 않는 kg면 None."""
+    """타이벡감귤 DeliveryList → 제이비티 발주명. 중과·취급하지 않는 kg면 None."""
     if not is_jbt_tyvek_order(product_name, option_text):
         return None
-    return _jbt_tyvek_name_from_text(option_text, product_name)
+    return _jbt_tyvek_name(option_text, product_name)
 
 
 def transform_product(option_text: str, product_type: str = "", product_name: str = "") -> str:
@@ -507,7 +551,7 @@ def transform_product(option_text: str, product_type: str = "", product_name: st
 
     if product_type == "타이벡감귤":
         # 판매옵션명 자체가 발주명이라 _vip 접미사를 붙이지 않는다(청사과와 같음).
-        return _jbt_tyvek_name_from_text(text, product_name) or text
+        return _jbt_tyvek_name(text, product_name) or text
 
     if product_type == "청사과":
         # 발주서 행 생성은 옵션(L열)만 넘어오므로 옵션에서 등급·kg를 읽어 발주명을 만든다.

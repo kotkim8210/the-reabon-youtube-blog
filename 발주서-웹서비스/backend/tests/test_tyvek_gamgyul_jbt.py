@@ -15,8 +15,26 @@ def test_option_name_for_allowed_kgs():
     assert f(COUPANG, "1박스 5kg") == "타이벡감귤(중대과)5kg(2L~3L)"
     assert f(COUPANG, "1박스 3kg") == "타이벡감귤(중대과)3kg(2L~3L)"
     assert f(COUPANG, "1박스 10kg") == "타이벡감귤(중대과)10kg(2L~3L)"
-    # 취급하지 않는 kg은 발주하지 않는다
+    # 등급 표기 없는 옛 옵션은 중대과 — 중대과는 2kg 없음
     assert f(COUPANG, "1박스 2kg") is None
+
+
+def test_grade_options_2026_12_01():
+    """꼬마과·로얄과 2·3·5·10kg, 중대과 3·5·10kg 추가. 중과는 안 판다."""
+    f = tomato_order.jbt_tyvek_option
+    multi = "제주 타이벡 감귤 노지 귤 꼬마과 로얄과 중대과"
+    assert f(multi, "1박스 꼬마과 2kg") == "타이벡감귤(꼬마과)2kg(3S~2S)"
+    assert f(multi, "꼬마과 10kg") == "타이벡감귤(꼬마과)10kg(3S~2S)"
+    assert f(multi, "1박스 로얄과 3kg") == "타이벡감귤(로얄과)3kg(2S~S)"
+    assert f(multi, "로얄과 2kg") == "타이벡감귤(로얄과)2kg(2S~S)"
+    assert f(multi, "1박스 중대과 5kg") == "타이벡감귤(중대과)5kg(2L~3L)"
+    assert f(multi, "1박스 중대과 2kg") is None
+    assert f(multi, "1박스 중과 5kg") is None
+    # 옵션에 등급이 없으면 상품명에 등급이 하나일 때만 따른다
+    assert f("제주 타이벡 감귤 꼬마과", "1박스 3kg") == "타이벡감귤(꼬마과)3kg(3S~2S)"
+    assert f(multi, "1박스 3kg") == "타이벡감귤(중대과)3kg(2L~3L)"
+    # 상품명은 중대과여도 옵션 등급이 우선
+    assert f(COUPANG, "1박스 로얄과 5kg") == "타이벡감귤(로얄과)5kg(2S~S)"
 
 
 def test_excludes_non_gamgyul_tyvek_and_citrus():
@@ -65,7 +83,24 @@ def test_tyvek_goes_to_jbt_order_sheet():
     ]
 
 
+def test_grade_rows_in_jbt_order_sheet():
+    data = _delivery([
+        {"product": COUPANG, "option": "1박스 꼬마과 2kg", "name": "가"},
+        {"product": COUPANG, "option": "1박스 로얄과 10kg", "name": "나"},
+        {"product": COUPANG, "option": "1박스 중과 5kg", "name": "중과제외"},
+    ])
+    out, _filename, _stats = tomato_order.process_outputs(data)[0]
+    ws = load_workbook(BytesIO(out)).active
+    rows = [(ws.cell(r, 2).value, ws.cell(r, 5).value) for r in range(2, ws.max_row + 1)]
+    assert rows == [
+        ("가", "타이벡감귤(꼬마과)2kg(3S~2S)"),
+        ("나", "타이벡감귤(로얄과)10kg(2S~S)"),
+    ]
+
+
 def test_tracking_target():
     assert product_type_for(COUPANG) == "타이벡감귤"
     assert is_jbt_tracking_target(COUPANG, "1박스 5kg") is True
     assert is_jbt_tracking_target(COUPANG, "1박스 2kg") is False
+    assert is_jbt_tracking_target(COUPANG, "1박스 꼬마과 2kg") is True
+    assert is_jbt_tracking_target(COUPANG, "1박스 중과 5kg") is False
