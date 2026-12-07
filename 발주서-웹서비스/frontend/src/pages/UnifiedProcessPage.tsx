@@ -275,7 +275,7 @@ const productConfigs: Record<string, ProductConfig> = {
       buttonLabel: '운송장 입력',
     },
     event: {
-      title: '라이브 이벤트 당첨자 발주서 생성 (청사과 → 제이비티 발주서)',
+      title: '라이브 이벤트 당첨자 발주서 생성 (청사과·타이벡감귤 → 제이비티 발주서)',
       icon: '🎉',
       apiToolId: 'event-winner-order',
       files: EVENT_WINNER_FILES,

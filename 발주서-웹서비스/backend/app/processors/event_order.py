@@ -86,6 +86,9 @@ def event_product_name(prize: str) -> str:
     jbt = _jbt_event_product(text)
     if jbt:
         return jbt
+    if _is_tyvek_prize(text):
+        # 타이벡감귤인데 등급·kg를 못 읽음(중과·중대과 2kg 등) — 제이비티로 보내되 경품명 원문, needs_check로 알림
+        return _norm(text)
 
     jewelry = _jewelry_event_product(text)
     if jewelry:
@@ -100,13 +103,22 @@ def event_product_name(prize: str) -> str:
 
 
 def _jbt_event_product(prize: str) -> str | None:
-    """제이비티 발주 품목(청사과/아오리) 경품이면 제이비티 판매옵션명. 아니면 None.
+    """제이비티 발주 품목(청사과/아오리·타이벡감귤) 경품이면 제이비티 판매옵션명. 아니면 None.
 
     청사과는 2026-08-27 제주다팜 → 제이비티 이관 — 당첨자 발주도 제이비티 양식으로 나간다.
+    타이벡감귤(2026-12-07): 꼬마과·로얄과 2·3·5·10kg, 중대과 3·5·10kg. 등급 없는 경품은 중대과.
     """
-    from app.processors.tomato_order import jbt_apple_option
+    from app.processors.tomato_order import jbt_apple_option, jbt_tyvek_option
 
-    return jbt_apple_option(str(prize or ""), "")
+    text = str(prize or "")
+    return jbt_apple_option(text, "") or jbt_tyvek_option(text, "")
+
+
+def _is_tyvek_prize(prize: object) -> bool:
+    """타이벡감귤 경품인지(발주처 제이비티). 매트리스·주스·만감류는 제외."""
+    from app.processors.tomato_order import is_jbt_tyvek_order
+
+    return is_jbt_tyvek_order(str(prize or ""), "")
 
 
 def _jewelry_event_product(prize: str) -> str | None:
@@ -127,7 +139,7 @@ def event_supplier(prize: str) -> str:
     (2026-08-31 — 발주처 이관을 이벤트 경로도 따라가야 엉뚱한 거래처로 발주된다).
     쥬얼리프룻에서만 파는 햇밤은 쥬얼리프룻(2026-10-26).
     """
-    if _jbt_event_product(prize):
+    if _jbt_event_product(prize) or _is_tyvek_prize(prize):
         return "jbt"
     if _jewelry_event_product(prize):
         return "jewelry"
@@ -571,20 +583,31 @@ def _order_id_text(value: object) -> str:
     return text
 
 
+def _jbt_event_label(entries: list[dict]) -> str:
+    """제이비티 당첨자 품목 라벨(파일명·요약용): 청사과 / 타이벡감귤 / 청사과_타이벡감귤."""
+    tyvek = [_is_tyvek_prize(e.get("product")) for e in entries]
+    labels = (["청사과"] if not all(tyvek) else []) + (["타이벡감귤"] if any(tyvek) else [])
+    return "_".join(labels)
+
+
 def _build_jbt_event_workbook(entries: list[dict], today: str) -> tuple[bytes, str, dict]:
-    """제이비티 발주 대상 당첨자 → 제이비티 발주서 양식."""
+    """제이비티 발주 대상 당첨자 → 제이비티 발주서 양식(청사과·타이벡감귤)."""
     from app.processors.tomato_order import _virtual_toss_row, build_main_order_workbook
 
-    rows = [(_virtual_toss_row(entry), "청사과") for entry in entries]
+    rows = [
+        (_virtual_toss_row(entry), "타이벡감귤" if _is_tyvek_prize(entry.get("product")) else "청사과")
+        for entry in entries
+    ]
     output_bytes, _filename, stats = build_main_order_workbook(
         filtered_rows=rows,
         has_tomato=False,
         has_chamoe=False,
         has_ddureup=False,
         has_watermelon=False,
-        has_apple=True,
+        has_apple=any(t == "청사과" for _r, t in rows),
+        has_tyvek=any(t == "타이벡감귤" for _r, t in rows),
     )
-    return output_bytes, f"이벤트당첨_제이비티_청사과_발주({today}).xlsx", stats
+    return output_bytes, f"이벤트당첨_제이비티_{_jbt_event_label(entries)}_발주({today}).xlsx", stats
 
 
 def process(
@@ -739,7 +762,7 @@ def process(
         results.append((output_bytes, filename, {
             **stats,
             "supplier": "제이비티",
-            "product": "이벤트 청사과(제이비티)",
+            "product": f"이벤트 {_jbt_event_label(jbt_entries).replace('_', '·')}(제이비티)",
             "winners": len(jbt_entries),
         }))
 
@@ -765,6 +788,16 @@ def process(
         notes.append(f"같은 당첨자가 두 번 올라와 {len(same_batch_dups)}건은 한 번만 넣음: {', '.join(same_batch_dups)}")
     if goguma_note:
         notes.append(goguma_note)
+    tyvek_raw = [
+        f"{e.get('name') or '이름없음'}({e.get('product')})"
+        for e in jbt_entries
+        if _is_tyvek_prize(e.get("product")) and not _jbt_event_product(e.get("product"))
+    ]
+    if tyvek_raw:
+        notes.append(
+            f"타이벡감귤 경품 {len(tyvek_raw)}건은 등급·kg를 못 읽어 경품명 그대로 제이비티 발주서에 넣었습니다"
+            f"(취급: 꼬마과·로얄과 2·3·5·10kg, 중대과 3·5·10kg, 중과 없음) — 옵션명 확인: {', '.join(tyvek_raw)}"
+        )
     if notes:
         first_stats["needs_check"] = " / ".join(notes)
     return results
